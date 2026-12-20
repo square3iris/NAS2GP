@@ -32,8 +32,18 @@ def _device_ready_soft():
 
 
 def _run(*args):
+    # v2.0.2: 対象 serial の `-s` を 自動 付与 する (複数 デバイス 同居 時 の
+    #   "more than one device/emulator" 回避)。 手動 選択 が あれ ば それ に 追従 。
+    # v2.0.2: Auto-inject `-s <serial>` (avoids "more than one device/emulator"
+    #   when multiple devices are attached; honors a manual selection).
+    argv = ["adb", *args]
+    try:
+        from nas2gp.device.adb import _inject_serial as _inj
+        argv = _inj(argv)
+    except Exception:
+        pass
     return subprocess.run(
-        ["adb", *args],
+        argv,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -72,8 +82,16 @@ def adb(*args, max_retry=2, label=None, print_on_console=True):
         attempts_total = 1
     for attempt in range(attempts_total):
         try:
+            # v2.0.2: 対象 serial の `-s` を 自動 付与 (複数 デバイス 同居 対策 / 手動 選択 追従)。
+            # v2.0.2: Auto-inject `-s <serial>` (multi-device safety; manual selection aware).
+            _argv = ["adb", *args]
+            try:
+                from nas2gp.device.adb import _inject_serial as _inj
+                _argv = _inj(_argv)
+            except Exception:
+                pass
             r = _sp.run(
-                ["adb", *args],
+                _argv,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=20,
             )

@@ -3,9 +3,11 @@
   <section class="card" style="padding:14px 18px;">
     <h2 style="margin-bottom:8px"><span id="adb-dot" class="dot off"></span>{{ tr('web.home.dev.section') }} <span id="adb-summary" class="small"></span></h2>
     <div id="adb-devices" class="small">{{ tr('web.home.dev.checking') }}</div>
+    <div id="adb-target" class="small" style="margin-top:6px"></div>
     <div id="dev-health" class="small" style="display:none; margin-top:8px; padding:7px 12px; background:rgba(56,189,248,.08); border-left:3px solid var(--accent); border-radius:6px; font-size:13px; font-weight:600; color:var(--accent);"></div>
     <div class="btns" style="margin-top:10px">
       <button class="ghost" onclick="reloadDevices()">{{ tr('web.home.dev.recheck') }}</button>
+      <button class="ghost" onclick="selectDevice('')">{{ tr('web.home.dev.auto_btn') }}</button>
       <span class="small" style="align-self:center">{{ tr('web.home.dev.auto') }}</span>
     </div>
   </section>
@@ -354,6 +356,7 @@ async function reloadDevices(){
   const box = document.getElementById('adb-devices');
   const dot = document.getElementById('adb-dot');
   const sum = document.getElementById('adb-summary');
+  const tgt = document.getElementById('adb-target');
   if (!box || !dot || !sum) return;
   const STATE_LABEL = {
     device:t('web.home.dev.state.device'), offline:t('web.home.dev.state.offline'),
@@ -377,6 +380,7 @@ async function reloadDevices(){
       dot.className = 'dot off';
       sum.innerHTML = '<b style="color:#94a3b8">' + t('web.home.dev.none') + '</b> ' + t('web.home.dev.none_note');
     }
+    if (tgt) tgt.innerHTML = '';
     if (devs.length === 0) {
       box.innerHTML = '<span class="small">' + t('web.home.dev.hint') + '</span>';
       return;
@@ -385,17 +389,54 @@ async function reloadDevices(){
       const cls = (d.state === 'device' || d.state === 'offline' || d.state === 'unauthorized' || d.state === 'authorizing') ? d.state : 'other';
       const label = STATE_LABEL[d.state] || d.state;
       const color = d.state === 'device' ? 'var(--ok)' : 'var(--warn)';
+      const ctl = d.is_target
+        ? `<span class="small" style="color:var(--ok);font-weight:700">✔ ${t('web.home.dev.use')}</span>`
+        : `<button class="ghost" style="padding:2px 10px;font-size:12px" onclick="selectDevice('${d.serial || ''}')">${t('web.home.dev.select')}</button>`;
+      const emu = d.is_emulator
+        ? `<span class="dev-badge other" style="color:var(--accent)">${t('web.home.dev.emulator')}</span>`
+        : '';
       return `<div class="dev-row">
         <span class="dev-badge ${cls}" style="color:${color}">${label}</span>
         <span class="dev-serial">${d.serial || ''}</span>
+        ${emu}
         ${d.detail ? `<span class="small">${d.detail}</span>` : ''}
+        <span style="margin-left:auto">${ctl}</span>
       </div>`;
     }).join('');
+    if (tgt) {
+      const manual = r.manual_serial;
+      const target = r.target_serial;
+      if (manual && target && manual === target) {
+        tgt.style.color = 'var(--ok)';
+        tgt.textContent = t('web.home.dev.target_manual').replace('{serial}', target);
+      } else if (manual) {
+        tgt.style.color = 'var(--warn)';
+        tgt.textContent = t('web.home.dev.target_fallback').replace('{serial}', target || '--');
+      } else if (target) {
+        tgt.style.color = '';
+        tgt.textContent = t('web.home.dev.target_auto').replace('{serial}', target);
+      }
+    }
   } catch(e) {
     dot.className = 'dot off';
     sum.textContent = '';
     box.textContent = t('web.home.dev.fetch_fail') + ': ' + e;
   }
+}
+async function selectDevice(serial){
+  try {
+    const r = await fetch('/api/adb/select_device', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ serial: serial || '' })
+    });
+    const d = await r.json();
+    if (d && d.ok) {
+      _cmdMsg(serial ? t('web.home.dev.select_ok').replace('{serial}', serial) : t('web.home.dev.select_auto_ok'), 'var(--ok)');
+    } else {
+      _cmdMsg(t('web.home.dev.select_fail') + (d && d.error ? ': ' + d.error : ''), 'var(--warn)');
+    }
+  } catch(e){ _cmdMsg(t('web.home.dev.select_fail') + ': ' + e, 'var(--err)'); }
+  reloadDevices();
 }
 (function initDevices(){
   reloadDevices();

@@ -8,6 +8,33 @@ removed desktop-GUI era is compressed).
 
 ---
 
+## v2.0.3 — 2026-12 — Emulators can be selected as the target too
+
+- **Emulators are now selectable**: the connected-device list no longer excludes `emulator-*`, so users who want to run NAS2GP against an emulator can pin it manually. Entries are tagged with an `Emulator` badge.
+- **Auto selection still prefers a real device**: when nothing is pinned, auto selection keeps preferring the physical device (with only an emulator attached, the emulator is chosen).
+- **Version bump**: `settings.APP_VERSION` changed from `2.0.2` to `2.0.3`.
+
+---
+
+## v2.0.2 — 2026-12 — Manual target-device selection
+
+- **Manual device switching**: the Home screen "Connected device" section now lets you pick and switch the target device manually. Use the "Use" button on a device to pin it, and the "Auto" button to return to auto selection (real device preferred).
+- **Automatic fallback**: if the manually pinned device disconnects / goes offline, the target falls back to auto selection (real device preferred). The Home screen shows the target device and its state (manual / auto / fallback).
+- **Persisted to config**: the choice is stored as `TARGET_DEVICE_SERIAL` in `config/config_ui.json` and survives restarts.
+- **`-s` injection applied to every adb path**: the device UI automation (`device/ui.py`) and the disconnect log (`core/disconnect_log.py`) called `adb` directly, so they failed with `more than one device/emulator` when multiple devices were attached. All paths now go through the shared `-s <serial>` auto-injection.
+- **Version bump**: `settings.APP_VERSION` changed from `2.0.1` to `2.0.2`.
+
+---
+
+## v2.0.1 — 2026-12 — Fixed false "disconnected" when multiple devices are attached
+
+- **Fixed false connection status**: when a physical device and an Android emulator (`emulator-*`) are attached at the same time, `adb shell` / `adb push` fail with `more than one device/emulator` and the Home screen wrongly shows "🟡 device listed but shell not responding". The target serial (real device preferred) is now resolved and `-s <serial>` is auto-injected into every adb call.
+- **Eliminated the reconnect loop**: `more than one device/emulator` is not a transport fault, so it is excluded from the recover trigger to stop spurious `kill-server` / `start-server` loops.
+- **Connected-device list**: dev-only `emulator-*` entries are excluded so only the physical device is shown.
+- **Version bump**: `settings.APP_VERSION` changed from `2.0.0` to `2.0.1`.
+
+---
+
 ## v2.0.0 — 2026-11 — Distribution app (Windows) added
 
 - **Packaged app (Windows)**: added `source/launcher.py` and made it distributable as `NAS2GP.exe` via PyInstaller (onedir). Double-clicking starts the local web server and opens the browser in app mode (Edge / Chrome `--app`). No Python installation is required.

@@ -92,8 +92,16 @@ def _adb_raw(*args) -> str:
     """adb コマンド の 生 出力 (stdout 優先、 無ければ stderr) を 文字列 で 返す 。
     Return the raw adb output (stdout, else stderr) as a string."""
     try:
+        # v2.0.2: 対象 serial の `-s` を 自動 付与 (複数 デバイス 同居 対策 / 手動 選択 追従)。
+        # v2.0.2: Auto-inject `-s <serial>` (multi-device safety; manual selection aware).
+        argv = ["adb", *[str(a) for a in args]]
+        try:
+            from nas2gp.device.adb import _inject_serial as _inj
+            argv = _inj(argv)
+        except Exception:
+            pass
         r = subprocess.run(
-            ["adb", *[str(a) for a in args]],
+            argv,
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         out = (r.stdout or "").strip()

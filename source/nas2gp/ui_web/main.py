@@ -900,17 +900,84 @@ def create_app() -> FastAPI:
         v1.7.13: Connected device list for the Web status badge.
         connected = at least one device in state "device"; shell_ok = also passes shell true."""
         result = {"ok": False, "connected": False, "shell_ok": False,
-                  "devices": [], "error": None}
+                  "devices": [], "target_serial": None, "manual_serial": None,
+                  "error": None}
         try:
             from nas2gp.device.adb import ADB as _ADBD
             devs = _ADBD.list_devices_with_state() or []
+            # v2.0.3: エミュレータ も 転送 対象 と して 選べる よう 一覧 に 含める 。
+            #         各 端末 に is_emulator を 付与 し 、 UI で 区別 表示 する 。
+            # v2.0.3: Include emulators so they can be chosen as the transfer target;
+            #         tag each entry with is_emulator so the UI can distinguish them.
+            for d in devs:
+                d["is_emulator"] = str(d.get("serial") or "").lower().startswith("emulator-")
+            # v2.0.2: 現在 の 対象 serial (手動 固定 or 自動選択 の 結果) と 手動 指定 値 を 返す 。
+            # v2.0.2: Return the current target serial (manual pin or auto result) and the manual value.
+            target = None
+            try:
+                target = _ADBD.target_serial()
+            except Exception:
+                target = None
+            try:
+                result["manual_serial"] = _ADBD.manual_serial()
+            except Exception:
+                result["manual_serial"] = None
+            for d in devs:
+                d["is_target"] = bool(target and str(d.get("serial")) == str(target))
             result["devices"] = devs
+            result["target_serial"] = target
             result["connected"] = any(str(d.get("state")) == "device" for d in devs)
             if result["connected"]:
                 try:
                     result["shell_ok"] = bool(_ADBD._probe_shell_true())
                 except Exception:
                     result["shell_ok"] = False
+            result["ok"] = True
+        except Exception as e:
+            result["error"] = f"{type(e).__name__}: {e}"
+        return result
+
+    @app.post("/api/adb/select_device")
+    async def api_adb_select_device(payload: Optional[Dict[str, Any]] = None):
+        """v2.0.2: 転送 対象 の デバイス を 手動 で 切り替え る 。
+        serial 空 で 自動選択 (実機 優先) に 戻す 。 config_ui.json へ 保存 し 即時 反映 する 。
+
+        v2.0.2: Manually switch the transfer-target device. An empty serial resets to
+        auto selection (real device preferred). Persists to config_ui.json and applies now."""
+        result = {"ok": False, "serial": "", "error": None}
+        try:
+            serial = str((payload or {}).get("serial") or "").strip()
+            from nas2gp.device.adb import ADB as _ADBD
+            if serial:
+                try:
+                    devs = _ADBD.list_devices_with_state() or []
+                except Exception:
+                    devs = []
+                if not any(str(d.get("serial")) == serial for d in devs):
+                    from nas2gp.core.i18n import tr as _tr
+                    result["error"] = _tr("web.home.dev.select_not_found")
+                    return result
+            from nas2gp.core.config_loader import (
+                load_and_apply_gui_config as _load_cfg,
+                save_gui_config as _save_cfg,
+                _apply_runtime_settings as _apply_cfg,
+                _DEFAULT_CONFIG as _DEF_CFG,
+            )
+            try:
+                merged = dict(_load_cfg(silent=True) or {})
+            except Exception:
+                merged = dict(_DEF_CFG)
+            merged["TARGET_DEVICE_SERIAL"] = serial
+            _save_cfg(merged, silent=True)
+            _apply_cfg(merged, silent=True)
+            # 解決 結果 キャッシュ を 無効 化 し て 即時 反映 する 。
+            # Invalidate the resolution cache so the change takes effect immediately.
+            try:
+                from nas2gp.device.adb import _reset_target_serial_cache as _rst
+                _rst()
+            except Exception:
+                pass
+            result["serial"] = serial
             result["ok"] = True
         except Exception as e:
             result["error"] = f"{type(e).__name__}: {e}"

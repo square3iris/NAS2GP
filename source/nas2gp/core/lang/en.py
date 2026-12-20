@@ -737,6 +737,17 @@ WORDS = {
     "web.home.dev.state.authorizing": "authorizing",
     "web.home.dev.state.bootloader": "bootloader",
     "web.home.dev.state.recovery": "recovery",
+    "web.home.dev.use": "In use",
+    "web.home.dev.select": "Use",
+    "web.home.dev.auto_btn": "Auto",
+    "web.home.dev.target_manual": "Target device: {serial} (manual)",
+    "web.home.dev.target_auto": "Target device: {serial} (auto)",
+    "web.home.dev.target_fallback": "Selected device is offline; switched to auto: {serial}",
+    "web.home.dev.select_ok": "Switched the target device: {serial}",
+    "web.home.dev.select_auto_ok": "Reset to auto selection",
+    "web.home.dev.select_fail": "Failed to switch",
+    "web.home.dev.select_not_found": "The specified device was not found",
+    "web.home.dev.emulator": "Emulator",
 
     # --- Steps / phases ---
     "web.step.scan": "NAS scan",

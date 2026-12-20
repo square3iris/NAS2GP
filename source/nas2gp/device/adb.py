@@ -21,6 +21,158 @@ _RECOVER_LOCK = threading.Lock()
 _LAST_RECOVER_TS = 0.0
 _RECOVER_MIN_INTERVAL_SEC_DEFAULT = 45.0
 
+# v2.0.1: 複数 デバイス / エミュレータ が 同時接続 さ れて いる と 、 serial を 指定 しない
+#         `adb shell` / `adb push` は "more than one device/emulator" で 失敗 する 。
+#         実機 (emulator-* 以外) を 優先 し て 対象 serial を 解決 し 、 全 adb 呼び出し に
+#         `-s <serial>` を 自動 付与 する ため の キャッシュ と ヘルパー 。
+# v2.0.1: When several devices/emulators are attached, serial-less `adb shell`/`adb push`
+#         fail with "more than one device/emulator". Resolve the target serial (preferring a
+#         real device over emulator-*) and auto-inject `-s <serial>` into every adb call.
+_SERIAL_SKIP_SUBCMDS = {
+    "devices", "start-server", "kill-server", "reconnect", "version", "help", "wait-for-device",
+}
+_TARGET_SERIAL_LOCK = threading.Lock()
+_TARGET_SERIAL_CACHE = None
+_TARGET_SERIAL_CACHE_TS = 0.0
+_TARGET_SERIAL_TTL = 5.0
+
+
+def _pick_target_serial(stdout: str):
+    """adb devices の 出力 から 対象 に すべき serial を 選ぶ 。
+    実機 (emulator-* 以外 の device) を 最優先 、 次 に 任意 の device 。 無 けれ ば None 。
+
+    Choose the target serial from `adb devices` output: prefer a real device
+    (state=device and not emulator-*), then any device; None if none.
+    """
+    import re as _re_ts
+    pat = _re_ts.compile(r"^\s*(\S+)\s+(\S+)(?:\s+(.*))?$")
+    first_device = None
+    real_device = None
+    for line in str(stdout or "").splitlines()[1:]:
+        line = line.strip()
+        if not line or line.startswith("*"):
+            continue
+        m = pat.match(line)
+        if not m:
+            continue
+        serial = str(m.group(1)).strip()
+        state = str(m.group(2)).strip().lower()
+        if state != "device":
+            continue
+        if first_device is None:
+            first_device = serial
+        if real_device is None and not serial.lower().startswith("emulator-"):
+            real_device = serial
+    return real_device or first_device
+
+
+def _reset_target_serial_cache():
+    global _TARGET_SERIAL_CACHE, _TARGET_SERIAL_CACHE_TS
+    with _TARGET_SERIAL_LOCK:
+        _TARGET_SERIAL_CACHE = None
+        _TARGET_SERIAL_CACHE_TS = 0.0
+
+
+def _get_manual_target_serial():
+    """v2.0.2: 手動 固定 さ れた 対象 serial を 返す (未設定 なら None)。
+    v2.0.2: Return the manually pinned target serial, or None when unset.
+    """
+    try:
+        from nas2gp.core import settings as _s
+        v = str(getattr(_s, "TARGET_DEVICE_SERIAL", "") or "").strip()
+        return v or None
+    except Exception:
+        return None
+
+
+def _device_state_in(stdout: str, serial: str):
+    """v2.0.2: adb devices 出力 から 指定 serial の state を 返す (無 けれ ば None)。
+    v2.0.2: Return the state for the given serial from `adb devices` output, or None.
+    """
+    if not serial:
+        return None
+    import re as _re_ds
+    pat = _re_ds.compile(r"^\s*(\S+)\s+(\S+)(?:\s+(.*))?$")
+    for line in str(stdout or "").splitlines()[1:]:
+        line = line.strip()
+        if not line or line.startswith("*"):
+            continue
+        m = pat.match(line)
+        if not m:
+            continue
+        if str(m.group(1)).strip() == str(serial).strip():
+            return str(m.group(2)).strip().lower()
+    return None
+
+
+def _resolve_target_serial(force: bool = False):
+    """対象 serial を 解決 する (短 TTL キャッシュ 付き)。 端末 が 無 けれ ば None 。
+    手動 固定 (settings.TARGET_DEVICE_SERIAL) が 接続 中 なら それを 最優先 し 、
+    未接続 / offline なら 自動選択 (実機 優先) へ フォールバック する 。
+
+    Resolve the target serial with a short TTL cache; None when no device is present.
+    A manually pinned serial (settings.TARGET_DEVICE_SERIAL) is preferred while it is
+    connected; otherwise it falls back to auto selection (real device preferred).
+    """
+    global _TARGET_SERIAL_CACHE, _TARGET_SERIAL_CACHE_TS
+    now = time.monotonic()
+    with _TARGET_SERIAL_LOCK:
+        if (not force) and _TARGET_SERIAL_CACHE is not None \
+                and (now - _TARGET_SERIAL_CACHE_TS) < _TARGET_SERIAL_TTL:
+            return _TARGET_SERIAL_CACHE
+    stdout = ""
+    try:
+        r = _run("adb", "devices", _inject=False)
+        stdout = getattr(r, "stdout", "") or ""
+    except Exception:
+        stdout = ""
+    serial = None
+    manual = _get_manual_target_serial()
+    if manual and _device_state_in(stdout, manual) == "device":
+        serial = manual
+    if serial is None:
+        serial = _pick_target_serial(stdout)
+    with _TARGET_SERIAL_LOCK:
+        _TARGET_SERIAL_CACHE = serial
+        _TARGET_SERIAL_CACHE_TS = time.monotonic()
+    return serial
+
+
+def _inject_serial(argv):
+    """adb コマンド に 対象 serial の `-s` を 自動 付与 する 。
+    既 に `-s`/`--serial` 指定 済み 、 サーバー系 サブコマンド 、 端末 なし の 場合は 素通し 。
+
+    Auto-inject `-s <serial>` for adb commands; pass through when already specified,
+    for server-level subcommands, or when no device is present.
+    """
+    try:
+        if not argv:
+            return argv
+        if str(argv[0]).lower() not in ("adb", "adb.exe"):
+            return argv
+        for tok in argv[1:]:
+            if str(tok) in ("-s", "--serial"):
+                return argv
+        sub = None
+        for tok in argv[1:]:
+            t = str(tok)
+            if t.startswith("-"):
+                continue
+            sub = t
+            break
+        if sub is None:
+            return argv
+        if sub in _SERIAL_SKIP_SUBCMDS:
+            if sub in ("kill-server", "start-server", "reconnect"):
+                _reset_target_serial_cache()
+            return argv
+        serial = _resolve_target_serial()
+        if not serial:
+            return argv
+        return [argv[0], "-s", serial, *argv[1:]]
+    except Exception:
+        return argv
+
 
 def _get_recover_min_interval() -> float:
     try:
@@ -54,9 +206,15 @@ def _throttled_recover_allowed() -> bool:
         return True
 
 
-def _run(*args, capture_output=True, text=True):
+def _run(*args, capture_output=True, text=True, _inject=True):
+    argv = list(args)
+    if _inject:
+        # v2.0.1: 複数 デバイス 同居 時 の "more than one device/emulator" 対策 。
+        #         対象 serial を 解決 し て `-s` を 自動 付与 する 。
+        # v2.0.1: Guard against "more than one device/emulator" by auto-injecting `-s`.
+        argv = _inject_serial(argv)
     return subprocess.run(
-        list(args),
+        argv,
         capture_output=capture_output,
         text=text,
         encoding="utf-8",
@@ -189,6 +347,13 @@ def _looks_like_transport_error(stderr: str, returncode: int = 0) -> bool:
         s = str(stderr or "").lower()
     except Exception:
         return False
+    # v2.0.1: "more than one device/emulator" は transport 障害 では なく 、
+    #         対象 serial 未指定 (設定 問題) による もの 。 recover (kill/start-server) では
+    #         解決 せ ず 無限 ループ の 原因 に なる ため 明示 的 に 除外 する 。
+    # v2.0.1: "more than one device/emulator" is a serial-targeting issue, not a transport
+    #         fault; recover cannot fix it and would loop forever, so exclude it explicitly.
+    if "more than one device" in s:
+        return False
     if not s and int(returncode or 0) == 0:
         return False
     transport_markers = [
@@ -208,7 +373,6 @@ def _looks_like_transport_error(stderr: str, returncode: int = 0) -> bool:
         "cannot readlink",
         "permission denied",
         "protocol version mismatch",
-        "more than one device/emulator",
         "adb: error:",
         "adb: failed",
     ]
@@ -337,6 +501,26 @@ class ADB:
             return saw_device
         except Exception:
             return False
+
+    @staticmethod
+    def target_serial():
+        """v2.0.1: 現在 の 転送 対象 serial (実機 優先 、 エミュレータ 除外)。 無 けれ ば None 。
+        Web UI / ヘルス情報 取得 など 各所 で 共有 する 。
+
+        v2.0.1: The current transfer-target serial (real device preferred, emulator
+        excluded); None when no device. Shared across the Web UI and health queries.
+        """
+        try:
+            return _resolve_target_serial()
+        except Exception:
+            return None
+
+    @staticmethod
+    def manual_serial():
+        """v2.0.2: 手動 固定 さ れた 対象 serial (未設定 なら None)。
+        v2.0.2: The manually pinned target serial, or None when unset.
+        """
+        return _get_manual_target_serial()
 
     @staticmethod
     def _probe_shell_true():
@@ -1196,13 +1380,9 @@ class ADB:
         try:
             target_serial = serial
             if not target_serial:
-                try:
-                    for d in (ADB.list_devices_with_state() or []):
-                        if str(d.get("state")) == "device":
-                            target_serial = str(d.get("serial") or "") or None
-                            break
-                except Exception:
-                    target_serial = None
+                # v2.0.1: 実機 を 優先 し て 対象 serial を 解決 (エミュレータ 同居 対策)。
+                # v2.0.1: Resolve the target serial preferring a real device (emulator co-existence).
+                target_serial = ADB.target_serial()
             if not target_serial:
                 return out
             out["serial"] = target_serial
@@ -1314,7 +1494,10 @@ class ADB:
                 target_serial = serial
                 target_state = device_map[serial]
             elif not serial and len(device_map) > 0:
-                target_serial = list(device_map.keys())[0]
+                # v2.0.1: 実機 (emulator-* 以外) を 優先 。 同居 エミュレータ の 情報 を 拾わ ない 。
+                # v2.0.1: Prefer a real device; do not pick up a co-running emulator.
+                _pref = ADB.target_serial()
+                target_serial = _pref if (_pref and _pref in device_map) else list(device_map.keys())[0]
                 target_state = device_map[target_serial]
             else:
                 return result

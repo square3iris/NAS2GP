@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional
 
 _CONFIG_DIR_NAME = "config"
 _CONFIG_FILE_NAME = "config_ui.json"
-_CONFIG_SCHEMA_VERSION = 10
+_CONFIG_SCHEMA_VERSION = 11
 
 
 _DEFAULT_CONFIG: Dict[str, Any] = {
@@ -18,6 +18,10 @@ _DEFAULT_CONFIG: Dict[str, Any] = {
     # v1.8.0: 端末 側 の 作業フォルダ (転送先 兼 削除 対象)。DCIM 配下 のみ 許可。
     # v1.8.0: device-side working folder (transfer + delete target); DCIM-only.
     "DEVICE_WORK_DIR": "/sdcard/DCIM/NAS2GP",
+
+    # v2.0.2: 転送 対象 端末 の serial 手動 固定 (空 = 自動選択: 実機 優先)。
+    # v2.0.2: manual pin for the transfer-target device serial (empty = auto, real device preferred).
+    "TARGET_DEVICE_SERIAL": "",
 
     "BATCH_STRATEGY": "hybrid",
     "MAX_FILES_PER_BATCH": 30,
@@ -195,6 +199,16 @@ def _apply_runtime_settings(cfg: Dict[str, Any], silent: bool = False) -> None:
                 _log(f"[config] apply WORK_DIR DEVICE_WORK_DIR = {raw!r}")
             else:
                 _log(f"[config] ignore DEVICE_WORK_DIR (outside DCIM) = {raw!r}")
+        except Exception:
+            pass
+
+    # v2.0.2: 転送 対象 端末 serial の 手動 固定 (空 で 自動選択: 実機 優先)。
+    # v2.0.2: manual pin for the transfer-target device serial (empty = auto, real device preferred).
+    if "TARGET_DEVICE_SERIAL" in cfg:
+        try:
+            raw = str(cfg.get("TARGET_DEVICE_SERIAL") or "").strip()
+            setattr(settings, "TARGET_DEVICE_SERIAL", raw)
+            _log(f"[config] apply SERIAL TARGET_DEVICE_SERIAL = {raw!r}")
         except Exception:
             pass
 

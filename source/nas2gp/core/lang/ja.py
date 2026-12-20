@@ -792,6 +792,17 @@ WORDS = {
     "web.home.dev.state.authorizing": "承認待ち",
     "web.home.dev.state.bootloader": "bootloader",
     "web.home.dev.state.recovery": "recovery",
+    "web.home.dev.use": "使用中",
+    "web.home.dev.select": "選択",
+    "web.home.dev.auto_btn": "自動選択",
+    "web.home.dev.target_manual": "対象デバイス: {serial} (手動)",
+    "web.home.dev.target_auto": "対象デバイス: {serial} (自動)",
+    "web.home.dev.target_fallback": "選択したデバイスが未接続のため自動選択に切替: {serial}",
+    "web.home.dev.select_ok": "対象デバイスを切り替えました: {serial}",
+    "web.home.dev.select_auto_ok": "自動選択に戻しました",
+    "web.home.dev.select_fail": "切り替えに失敗しました",
+    "web.home.dev.select_not_found": "指定デバイスが見つかりません",
+    "web.home.dev.emulator": "エミュレータ",
 
     # --- 工程 / フェーズ ---
     "web.step.scan": "NAS スキャン",

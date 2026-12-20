@@ -13,7 +13,7 @@ import os as _os
 # 更新 する とき は この 1 箇所 だけ を 変更 し て ください 。
 # Product version: the single source of truth referenced by the Web UI, OpenAPI (/docs)
 # and diagnostics. When releasing, update only this one place.
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.3"
 
 # --------------------------------------------
 # Work Root (v1.7.4 追加: 診断 / リセット など の 「DB ファイル 相対パス 解決」 を 共通化)
@@ -103,6 +103,12 @@ def migrate_legacy_db_file() -> str | None:
 # Keeping it under DCIM makes it a Google Photos auto-backup target.
 # Changeable from the device page; only paths under DCIM are allowed for safety.
 DEVICE_WORK_DIR = "/sdcard/DCIM/NAS2GP"
+
+# 転送 対象 の 端末 serial を 手動 固定 する (空 なら 自動選択: 実機 を 優先)。
+# ホーム 画面 の 「接続デバイス」 から 選択 し config_ui.json へ 永続化 さ れる 。
+# Manual pin for the transfer-target device serial (empty = auto, preferring a real device).
+# Selected from the Home "Connected devices" list and persisted to config_ui.json.
+TARGET_DEVICE_SERIAL = ""
 
 
 # --------------------------------------------
